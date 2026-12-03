@@ -13,6 +13,7 @@ class Transition:
     reward: float
     next_state: NDArray
     done: bool
+    next_valid: NDArray | None = None
 
 
 @dataclass
@@ -24,6 +25,7 @@ class Batch:
     rewards: NDArray      # (B,)      float32
     next_states: NDArray  # (B, 4, 4) int32
     dones: NDArray        # (B,)      bool
+    next_valid: NDArray   # (B, 4)    bool, legal actions in next_state
 
 
 class ReplayBuffer:
@@ -33,7 +35,7 @@ class ReplayBuffer:
     and uses a seeded numpy RNG, so batches are reproducible.
     """
 
-    def __init__(self, capacity=1_000_000, board_shape=(4, 4), seed=None):
+    def __init__(self, capacity=1_000_000, board_shape=(4, 4), n_actions=4, seed=None):
         self.capacity = int(capacity)
         self.rng = np.random.default_rng(seed)
 
@@ -42,23 +44,27 @@ class ReplayBuffer:
         self.rewards = np.zeros(self.capacity, dtype=np.float32)
         self.next_states = np.zeros((self.capacity, *board_shape), dtype=np.int32)
         self.dones = np.zeros(self.capacity, dtype=bool)
+        self.next_valid = np.ones((self.capacity, n_actions), dtype=bool)
 
         self._next = 0   # index the next transition is written to
         self._size = 0
 
-    def add(self, state, action, reward, next_state, done):
+    def add(self, state, action, reward, next_state, done, next_valid=None):
+        """next_valid: boolean mask of legal actions in next_state. If omitted,
+        all actions are treated as legal."""
         i = self._next
         self.states[i] = state          # copies into the buffer
         self.actions[i] = int(action)   # accepts Action enum or int
         self.rewards[i] = reward
         self.next_states[i] = next_state
         self.dones[i] = done
+        self.next_valid[i] = True if next_valid is None else next_valid
 
         self._next = (i + 1) % self.capacity
         self._size = min(self._size + 1, self.capacity)
 
     def add_transition(self, t: Transition):
-        self.add(t.state, t.action, t.reward, t.next_state, t.done)
+        self.add(t.state, t.action, t.reward, t.next_state, t.done, t.next_valid)
 
     def sample(self, batch_size) -> Batch:
         if batch_size > self._size:
@@ -72,6 +78,7 @@ class ReplayBuffer:
             rewards=self.rewards[idx],
             next_states=self.next_states[idx],
             dones=self.dones[idx],
+            next_valid=self.next_valid[idx],
         )
 
     def __len__(self):
